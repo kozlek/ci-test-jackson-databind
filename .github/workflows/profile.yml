@@ -1,0 +1,50 @@
+name: profile the test JVM as is and through mergify
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/profile.yml]
+  workflow_dispatch:
+
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: Mergifyio/setup-cli@v1
+        with:
+          mergify_cli_version: "2026.12.25"
+      - name: Warm up, untimed
+        continue-on-error: true
+        run: ./mvnw -B -ff -ntp verify
+      - name: Record each way twice
+        run: |
+          set +e
+          i=0
+          for way in as-is mergify mergify as-is; do
+            i=$((i + 1))
+            dir="$RUNNER_TEMP/jfr/$i-$way"; mkdir -p "$dir"
+            export JAVA_TOOL_OPTIONS="-XX:StartFlightRecording=filename=$dir/,settings=profile"
+            if [ "$way" = mergify ]; then
+              /usr/bin/time -f "run $i, $way: %e s wall, %U s user, %S s sys" mergify ci test -- ./mvnw -B -ff -ntp surefire:test > "$dir/out.log" 2>&1
+            else
+              /usr/bin/time -f "run $i, $way: %e s wall, %U s user, %S s sys" ./mvnw -B -ff -ntp surefire:test > "$dir/out.log" 2>&1
+            fi
+            tail -1 "$dir/out.log"
+            grep -E "Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+$" "$dir/out.log"
+            ls -la "$dir"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: jfr
+          path: ${{ runner.temp }}/jfr
+          retention-days: 3
