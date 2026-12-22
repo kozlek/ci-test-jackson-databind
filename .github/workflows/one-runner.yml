@@ -1,0 +1,68 @@
+name: as is and through mergify on one runner
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  alternate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: Mergifyio/setup-cli@v1
+        with:
+          mergify_cli_version: "2026.12.25"
+      - name: Warm up, untimed
+        continue-on-error: true
+        run: |
+          ./mvnw -B -ff -ntp verify
+        env:
+          JAVA_OPTS: "-XX:+TieredCompilation -XX:TieredStopAtLevel=1"
+      - name: Run the tests as is and through mergify, three times each
+        run: |
+          set +e
+          rows=()
+          i=0
+          for way in as-is mergify mergify as-is as-is mergify; do
+            i=$((i + 1))
+            log="$RUNNER_TEMP/run-$i.log"
+            find . -type d -path '*/build/test-results' -prune -exec rm -rf {} +
+            echo "::group::run $i, $way"
+            start=$(date +%s.%N)
+            if [ "$way" = mergify ]; then
+              mergify ci test -- ./mvnw -B -ff -ntp verify 2>&1 | tee "$log"
+            else
+              ./mvnw -B -ff -ntp verify 2>&1 | tee "$log"
+            fi
+            status=${PIPESTATUS[0]}
+            end=$(date +%s.%N)
+            echo "::endgroup::"
+            tests=$(python3 -c 'import pathlib, xml.etree.ElementTree as E; print(sum(1 for p in pathlib.Path(".").glob("**/TEST-*.xml") if "surefire-reports" in p.parts or "test-results" in p.parts for _ in E.parse(p).iter("testcase")))')
+            compiled=$(grep -cE '^\s*Compiling ' "$log" || true)
+            step=$(python3 -c "print(f'{$end - $start:.0f}')")
+            rows+=("| $i | $way | $step s | $tests | $compiled | $status |")
+            echo "run $i, $way: step $step s, $tests tests, $compiled compiled, exit $status"
+          done
+          {
+            echo "| Run | Way | Step | Tests | Crates compiled | Exit |"
+            echo "| -- | -- | -- | -- | -- | -- |"
+            printf '%s\n' "${rows[@]}"
+            echo
+            echo "Mergify's report of the last run through mergify:"
+            echo '```'
+            sed -n '/=\+ Mergify Test Engine =\+/,$p' "$RUNNER_TEMP/run-6.log" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g' | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          JAVA_OPTS: "-XX:+TieredCompilation -XX:TieredStopAtLevel=1"
