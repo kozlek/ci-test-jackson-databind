@@ -22,7 +22,7 @@ jobs:
           java-version: "17"
       - uses: Mergifyio/setup-cli@v1
         with:
-          mergify_cli_version: "2026.12.28"
+          mergify_cli_version: "2026.12.29"
       - name: Warm up, untimed
         continue-on-error: true
         run: |
@@ -50,7 +50,7 @@ jobs:
             echo "::endgroup::"
             tests=$(python3 -c 'import pathlib, xml.etree.ElementTree as E; print(sum(1 for p in pathlib.Path(".").glob("**/TEST-*.xml") if "surefire-reports" in p.parts or "test-results" in p.parts for _ in E.parse(p).iter("testcase")))')
             compiled=$(grep -cE '^\s*Compiling ' "$log" || true)
-            step=$(python3 -c "print(f'{$end - $start:.0f}')")
+            step=$(python3 -c "print(f'{$end - $start:.2f}')")
             rows+=("| $i | $way | $step s | $tests | $compiled | $status |")
             echo "run $i, $way: step $step s, $tests tests, $compiled compiled, exit $status"
           done
